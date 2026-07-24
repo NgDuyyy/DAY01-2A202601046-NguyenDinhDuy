@@ -72,7 +72,22 @@ def call_openai(
     """
     # TODO: import OpenAI, tạo client, gọi chat.completions.create,
     #       đo start/end time, trả về (response_text, latency)
-    raise NotImplementedError("Implement call_openai")
+    from openai import OpenAI
+
+    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    start_time = time.perf_counter()
+    response = client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=temperature,
+        top_p=top_p,
+        max_tokens=max_tokens,
+    )
+    latency_seconds = time.perf_counter() - start_time
+    response_text = response.choices[0].message.content
+    return response_text, latency_seconds   
+
+    
 
 
 # ---------------------------------------------------------------------------
@@ -94,7 +109,13 @@ def call_openai_mini(
         Tái sử dụng call_openai() với model=OPENAI_MINI_MODEL — 1 dòng code.
     """
     # TODO: gọi call_openai với model=OPENAI_MINI_MODEL
-    raise NotImplementedError("Implement call_openai_mini")
+    return call_openai(
+        prompt=prompt,
+        model=OPENAI_MINI_MODEL,
+        temperature=temperature,
+        top_p=top_p,
+        max_tokens=max_tokens,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -122,7 +143,20 @@ def compare_models(prompt: str) -> dict:
          model không có trong bảng thì lấy giá gpt-4o làm tham chiếu)
     """
     # TODO: gọi call_openai và call_openai_mini, ghép dict kết quả
-    raise NotImplementedError("Implement compare_models")
+    # raise NotImplementedError("Implement compare_models")
+
+    gpt4o_text, gpt4o_time = call_openai(prompt)
+    mini_text, mini_time = call_openai_mini(prompt)
+    
+    pricing = PRICING_PER_1K_TOKENS.get(OPENAI_MODEL, PRICING_PER_1K_TOKENS["gpt-4o"])
+    cost = (len(gpt4o_text.split()) / 0.75) / 1000 * pricing["output"]
+    return {
+        "gpt4o_answer": gpt4o_text,
+        "mini_answer": mini_text,
+        "gpt4o_time": gpt4o_time,
+        "mini_time": mini_time,
+        "gpt4o_cost": cost
+    }
 
 
 # ===========================================================================
@@ -158,7 +192,26 @@ def chat_with_system_prompt(
         ]
     """
     # TODO: giống call_openai nhưng messages có thêm phần tử role="system"
-    raise NotImplementedError("Implement chat_with_system_prompt")
+    # raise NotImplementedError("Implement chat_with_system_prompt")
+
+    from openai import OpenAI
+
+    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    start_time = time.perf_counter()
+    response = client.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        top_p=0.9,
+        max_tokens=max_tokens,
+    )
+    latency_seconds = time.perf_counter() - start_time
+    response_text = response.choices[0].message.content
+    return response_text, latency_seconds
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +238,14 @@ def count_tokens(text: str, model: str = OPENAI_MODEL) -> int:
         max(1, len(text) // 4)   (trung bình 1 token ≈ 4 ký tự)
     """
     # TODO: dùng tiktoken để đếm token, có fallback khi lỗi
-    raise NotImplementedError("Implement count_tokens")
+    # raise NotImplementedError("Implement count_tokens")
+
+    try:
+        import tiktoken
+        enc = tiktoken.encoding_for_model(model)
+        return len(enc.encode(text))
+    except Exception:
+        return max(1, len(text) // 4)
 
 
 # ---------------------------------------------------------------------------
@@ -212,7 +272,26 @@ def estimate_cost(prompt: str, response: str, model: str = OPENAI_MODEL) -> dict
          miễn phí — thì lấy giá gpt-4o làm tham chiếu học tập)
     """
     # TODO: đếm token prompt/response, tra bảng giá, trả về dict 5 key
-    raise NotImplementedError("Implement estimate_cost")
+    # raise NotImplementedError("Implement estimate_cost")
+
+    prompt_tokens = count_tokens(prompt, model=model)
+    completion_tokens = count_tokens(response, model=model)
+
+    pricing = PRICING_PER_1K_TOKENS.get(model, PRICING_PER_1K_TOKENS["gpt-4o"])
+
+    prompt_cost = prompt_tokens / 1000.0 * pricing["input"]
+    completion_cost = completion_tokens / 1000.0 * pricing["output"]
+    total_cost = prompt_cost + completion_cost
+
+    return {
+        "prompt_tokens": int(prompt_tokens),
+        "completion_tokens": int(completion_tokens),
+        "prompt_cost": float(prompt_cost),
+        "completion_cost": float(completion_cost),
+        "total_cost": float(total_cost),
+    }
+
+
 
 
 # ===========================================================================
@@ -241,7 +320,34 @@ def streaming_chatbot() -> None:
         - Cắt history còn 4 lượt cuối (8 message): history = history[-8:]
     """
     # TODO: vòng lặp while, đọc input, stream phản hồi, duy trì history
-    raise NotImplementedError("Implement streaming_chatbot")
+    # raise NotImplementedError("Implement streaming_chatbot")
+    from openai import OpenAI
+
+    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    history = []
+
+    while True:
+        user_input = input("You: ").strip()
+        if user_input.lower() in {"quit", "exit"}:
+            break
+
+        history.append({"role": "user", "content": user_input})
+        stream = client.chat.completions.create(
+            model=OPENAI_MODEL,
+            messages=history,
+            stream=True,
+        )
+
+        reply_parts = []
+        print("Assistant: ", end="")
+        for chunk in stream:
+            delta = chunk.choices[0].delta.content or ""
+            print(delta, end="", flush=True)
+            reply_parts.append(delta)
+        print()
+
+        history.append({"role": "assistant", "content": "".join(reply_parts)})
+        history = history[-6:]
 
 
 # ---------------------------------------------------------------------------
@@ -268,7 +374,14 @@ def retry_with_backoff(
         Exception cuối cùng của fn() sau khi hết số lần thử.
     """
     # TODO: vòng lặp retry với exponential backoff
-    raise NotImplementedError("Implement retry_with_backoff")
+    # raise NotImplementedError("Implement retry_with_backoff")
+    for attempt in range(max_retries + 1):
+        try:
+            return fn()
+        except Exception:
+            if attempt == max_retries:
+                raise
+            time.sleep(base_delay * 2**attempt)
 
 
 # ===========================================================================
@@ -327,7 +440,65 @@ def run_assistant(
                 "total_cost": total_cost, "history": history}
     """
     # TODO: triển khai theo khung sườn trong docstring
-    raise NotImplementedError("Implement run_assistant")
+    # raise NotImplementedError("Implement run_assistant")
+    
+    if get_input is None:
+        get_input = input
+
+    from openai import OpenAI
+
+    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    history = []
+    turns = 0
+    tokens_used = 0
+    total_cost = 0.0
+
+    while True:
+        if max_turns is not None and turns >= max_turns:
+            break
+
+        try:
+            user_msg = get_input()
+        except Exception:
+            break
+
+        if user_msg.strip().lower() in ("quit", "exit", "bye"):
+            break
+
+        messages = [{"role": "system", "content": persona}] + history + [
+            {"role": "user", "content": user_msg}
+        ]
+
+        stream = retry_with_backoff(
+            lambda: client.chat.completions.create(
+                model=OPENAI_MODEL, messages=messages, stream=True
+            )
+        )
+
+        reply_parts: list[str] = []
+        for chunk in stream:
+            delta = getattr(chunk.choices[0].delta, "content", None) or ""
+            print(delta, end="", flush=True)
+            reply_parts.append(delta)
+        print()
+
+        reply = "".join(reply_parts)
+
+        history.append({"role": "user", "content": user_msg})
+        history.append({"role": "assistant", "content": reply})
+        history = history[-8:]
+
+        turns += 1
+        tokens_used += count_tokens(user_msg, model=OPENAI_MODEL)
+        tokens_used += count_tokens(reply, model=OPENAI_MODEL)
+        total_cost += estimate_cost(user_msg, reply, model=OPENAI_MODEL)["total_cost"]
+
+    return {
+        "turns": int(turns),
+        "tokens_used": int(tokens_used),
+        "total_cost": float(total_cost),
+        "history": history,
+    }
 
 
 # ===========================================================================
